@@ -170,7 +170,7 @@ async def test_async_setup_entry(
 
     # Should create all sensor entities
     entities = list(call_args[0])
-    assert len(entities) == 14  # 10 data sensors + data arrival time + 3 Peak Saver
+    assert len(entities) == 18  # 10 data sensors + data arrival time + 3 Peak Saver + hourly + 3 billing
 
     # The described sensors, then the Peak Saver next-event sensor
     for entity in entities[:-1]:

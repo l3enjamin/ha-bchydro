@@ -19,6 +19,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.bchydro.api import BCHydroApiClient, BCHydroConnectionError
 from custom_components.bchydro.binary_sensor import (
+    BCHydroLatestBillPaid,
     BCHydroPeakSaverEventActive,
     async_setup_entry as async_setup_binary_sensors,
 )
@@ -294,7 +295,10 @@ async def test_binary_sensor_setup(hass: HomeAssistant, coordinator, mock_config
     await async_setup_binary_sensors(hass, mock_config_entry, add)
 
     (entities,) = add.call_args.args
-    assert [type(entity) for entity in entities] == [BCHydroPeakSaverEventActive]
+    assert [type(entity) for entity in entities] == [
+        BCHydroPeakSaverEventActive,
+        BCHydroLatestBillPaid,
+    ]
 
 
 async def test_the_event_turns_on_and_off_on_time(

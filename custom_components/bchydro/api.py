@@ -19,6 +19,7 @@ from .const import (
     ACCOUNT_LIST_URL,
     ACCOUNT_PROFILE_URL,
     ACCOUNT_SELECT_URL,
+    BILLING_SUMMARY_URL,
     CONSUMPTION_DATA_URL,
     GLOBAL_DATA_URL,
     LOGIN_GOTO_URL,
@@ -924,6 +925,80 @@ class BCHydroApiClient:
             return json.loads(text)
         except ValueError as err:
             raise BCHydroApiError(f"Peak Saver rewards were not JSON: {err}") from err
+
+    async def get_billing_summary(self) -> dict[str, Any]:
+        """Fetch latest billing summary JSON from ajaxBillingSummary.html."""
+        if not self._authenticated:
+            await self.authenticate()
+
+        try:
+            return await self._post_billing_summary(allow_retry=True)
+        except (aiohttp.ClientError, TimeoutError, OSError) as err:
+            raise BCHydroConnectionError(
+                f"Network error fetching billing summary: {err}"
+            ) from err
+
+    async def _post_billing_summary(self, allow_retry: bool = True) -> dict[str, Any]:
+        """POST to ajaxBillingSummary.html, re-authenticating once on expired session."""
+        session = self._provided_session if self._provided_session else self._session
+        if not session:
+            raise BCHydroApiError("Session not initialized - please authenticate first")
+
+        headers = {
+            "X-Requested-With": "XMLHttpRequest",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+        }
+        post_data: dict[str, str] = {}
+        if self._csrf_token:
+            headers["X-CSRF-Token"] = self._csrf_token
+            headers["bchydroparam"] = self._csrf_token
+            post_data["bchydroparam"] = self._csrf_token
+
+        async with session.post(
+            BILLING_SUMMARY_URL,
+            data=post_data,
+            headers=headers,
+        ) as response:
+            if response.status in (401, 403):
+                if allow_retry:
+                    await self.close()
+                    await self.authenticate()
+                    return await self._post_billing_summary(allow_retry=False)
+                raise BCHydroApiError(
+                    f"Failed to get billing summary: {response.status}"
+                )
+            if response.status != 200:
+                raise BCHydroApiError(
+                    f"Failed to get billing summary: {response.status}"
+                )
+
+            text = await response.text()
+            content_type = response.headers.get("Content-Type", "")
+            response_url = str(response.url).lower()
+
+        if "text/html" in content_type or "login" in response_url or "<html" in text[:500].lower():
+            if allow_retry:
+                _LOGGER.debug(
+                    "Session expired fetching billing summary, re-authenticating..."
+                )
+                await self.close()
+                await self.authenticate()
+                return await self._post_billing_summary(allow_retry=False)
+            raise BCHydroApiError(
+                "Failed to parse billing summary: got HTML response after re-authentication"
+            )
+
+        try:
+            payload = json.loads(text)
+        except ValueError as err:
+            raise BCHydroApiError(f"Billing summary was not JSON: {err}") from err
+
+        if not isinstance(payload, dict):
+            raise BCHydroApiError(
+                f"Unexpected billing summary type: {type(payload).__name__}"
+            )
+        return payload
 
     def _parse_consumption_xml(self, xml_text: str, granularity: str = "daily") -> dict[str, Any]:
         """Parse consumption XML response."""

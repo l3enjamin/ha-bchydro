@@ -32,6 +32,7 @@ from .const import (
     ATTR_BILLING_START,
     ATTR_DAILY_CONSUMPTION,
     ATTR_DAYS_IN_BILLING_PERIOD,
+    ATTR_HOURLY_CONSUMPTION,
     ATTR_LAST_UPDATE,
     ATTR_RATE_CATEGORY,
     ATTR_RATE_GROUP,
@@ -39,6 +40,10 @@ from .const import (
     PARALLEL_UPDATES,
     SENSOR_BILLING_PERCENTAGE,
     SENSOR_DATA_ARRIVAL_TIME,
+    SENSOR_HOURLY_CONSUMPTION,
+    SENSOR_LATEST_BILL_AMOUNT,
+    SENSOR_LATEST_BILL_DATE,
+    SENSOR_LATEST_BILL_DUE_DATE,
     SENSOR_PEAK_SAVER_RESULT,
     SENSOR_PEAK_SAVER_NEXT_EVENT,
     SENSOR_PEAK_SAVER_REWARDS,
@@ -130,6 +135,72 @@ def _parse_billing_date(date_str: str | None) -> datetime | None:
         return dt.replace(tzinfo=ZoneInfo(BC_TIME_ZONE))
     except (ValueError, TypeError):
         return None
+
+
+_HOURLY_ATTR_LIMIT = 72
+
+
+def _actual_hourly_data(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return actual hourly consumption readings in chronological order."""
+    hourly = (data.get("consumption") or {}).get("hourly_consumption", [])
+    return [point for point in hourly if point.get("quality") == "ACTUAL"]
+
+
+def _latest_hourly_entry(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the newest actual hourly consumption reading, if any."""
+    actual = _actual_hourly_data(data)
+    return actual[-1] if actual else None
+
+
+def _hourly_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    """Return recent hourly readings and metadata for the hourly sensor."""
+    actual = _actual_hourly_data(data)
+    if not actual:
+        return {}
+    latest = actual[-1]
+    return {
+        "date_time": latest.get("date_time"),
+        "end_time": latest.get("end_time"),
+        "cost": latest.get("cost"),
+        ATTR_HOURLY_CONSUMPTION: [
+            {
+                "date_time": point.get("date_time"),
+                "consumption": point.get("value"),
+                "cost": point.get("cost"),
+            }
+            for point in actual[-_HOURLY_ATTR_LIMIT:]
+        ],
+    }
+
+
+def _parse_bill_amount(value: Any, sign: Any = None) -> float | None:
+    """Parse a billing dollar string like '93.48' or '$1,234.56'."""
+    if value is None or value == "":
+        return None
+    try:
+        amount = float(str(value).replace("$", "").replace(",", "").strip())
+    except (ValueError, TypeError):
+        return None
+    if sign == "-" and amount > 0:
+        return -amount
+    return amount
+
+
+def _billing_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    """Return non-identifying billing summary attributes."""
+    billing = data.get("billing") or {}
+    if not billing:
+        return {}
+    return {
+        "last_billing_date": billing.get("lastBillingDate"),
+        "bill_due_date": billing.get("billDueDate"),
+        "balance": _parse_bill_amount(billing.get("balance")),
+        "payment": _parse_bill_amount(billing.get("payment")),
+        "last_payment_date": billing.get("lastPaymentDate") or None,
+        "credit_flag": billing.get("creditFlag"),
+        "online_billing": billing.get("onlineBilling"),
+        "is_ppp": billing.get("isPPP"),
+    }
 
 
 #: Shown when the timeline was read but holds no household event, as for an
@@ -364,8 +435,6 @@ SENSOR_TYPES: tuple[BCHydroSensorEntityDescription, ...] = (
         attr_fn=_peak_saver_attributes,
     ),
     BCHydroSensorEntityDescription(
-        # The current season's Peak Saver rewards so far, as on BC Hydro's
-        # Rewards page (event rewards, bonuses, referrals)
         key=SENSOR_PEAK_SAVER_REWARDS,
         translation_key="peak_saver_rewards",
         native_unit_of_measurement=CURRENCY_DOLLAR,
@@ -373,6 +442,51 @@ SENSOR_TYPES: tuple[BCHydroSensorEntityDescription, ...] = (
         icon="mdi:piggy-bank-outline",
         value_fn=_peak_saver_rewards,
         attr_fn=_peak_saver_rewards_attributes,
+    ),
+    BCHydroSensorEntityDescription(
+        key=SENSOR_HOURLY_CONSUMPTION,
+        translation_key="hourly_consumption",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        icon="mdi:chart-timeline-variant",
+        value_fn=lambda data: (
+            latest.get("value")
+            if (latest := _latest_hourly_entry(data))
+            else None
+        ),
+        attr_fn=_hourly_attributes,
+    ),
+    BCHydroSensorEntityDescription(
+        key=SENSOR_LATEST_BILL_DATE,
+        translation_key="latest_bill_date",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:calendar-check",
+        value_fn=lambda data: _parse_billing_date(
+            (data.get("billing") or {}).get("lastBillingDate")
+        ),
+        attr_fn=_billing_attributes,
+    ),
+    BCHydroSensorEntityDescription(
+        key=SENSOR_LATEST_BILL_DUE_DATE,
+        translation_key="latest_bill_due_date",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:calendar-alert",
+        value_fn=lambda data: _parse_billing_date(
+            (data.get("billing") or {}).get("billDueDate")
+        ),
+        attr_fn=_billing_attributes,
+    ),
+    BCHydroSensorEntityDescription(
+        key=SENSOR_LATEST_BILL_AMOUNT,
+        translation_key="latest_bill_amount",
+        native_unit_of_measurement=CURRENCY_DOLLAR,
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:receipt-text-outline",
+        value_fn=lambda data: _parse_bill_amount(
+            (data.get("billing") or {}).get("lastBillingAmount"),
+            (data.get("billing") or {}).get("lastBillSign"),
+        ),
+        attr_fn=_billing_attributes,
     ),
 )
 

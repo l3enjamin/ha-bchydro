@@ -164,6 +164,8 @@ class BCHydroDataUpdateCoordinator(TimestampDataUpdateCoordinator):
         self._peak_saver_details: dict[str, dict[str, Any]] = {}
         # Warn once per run of failures, not on every update
         self._peak_saver_failing = False
+        self._last_billing: dict[str, Any] = {}
+        self._billing_failing = False
         # Set when a check got the profile but not everything else; the daily
         # schedule then retries instead of waiting for tomorrow
         self._check_incomplete = False
@@ -315,6 +317,33 @@ class BCHydroDataUpdateCoordinator(TimestampDataUpdateCoordinator):
             "scheduled": scheduled,
         }
         return self._last_peak_saver
+
+    async def _fetch_billing_summary(self) -> dict[str, Any]:
+        """Fetch latest billing summary, keeping the last result on failure."""
+        try:
+            billing = await self.client.get_billing_summary()
+            if not isinstance(billing, dict):
+                raise BCHydroApiError(
+                    f"unexpected billing summary answer {type(billing).__name__}"
+                )
+        except Exception as err:  # noqa: BLE001 - optional extra, keep the rest
+            if self._billing_failing:
+                _LOGGER.debug("Still failing to get billing summary: %s", err)
+            else:
+                _LOGGER.warning(
+                    "Failed to get billing summary (logged once until it "
+                    "comes back): %s",
+                    err,
+                )
+                self._billing_failing = True
+            return self._last_billing
+
+        if self._billing_failing:
+            _LOGGER.info("Billing summary is available again")
+            self._billing_failing = False
+
+        self._last_billing = billing
+        return self._last_billing
 
     async def _fetch_peak_saver_scheduled(
         self, season: dict[str, str] | None
@@ -601,12 +630,14 @@ class BCHydroDataUpdateCoordinator(TimestampDataUpdateCoordinator):
             self.consecutive_auth_failures = 0
 
             peak_saver = await self._fetch_peak_saver()
+            billing = await self._fetch_billing_summary()
 
             # Combine the data
             return {
                 "profile": profile_data,
                 "consumption": consumption_data if consumption_data else {},
                 "peak_saver": peak_saver,
+                "billing": billing,
             }
 
         except BCHydroAuthError as err:

@@ -135,11 +135,26 @@
       },
       "peak_saver_next_event": {
         "name": "Peak Saver next event"
+      },
+      "hourly_consumption": {
+        "name": "Hourly consumption"
+      },
+      "latest_bill_date": {
+        "name": "Latest bill date"
+      },
+      "latest_bill_due_date": {
+        "name": "Latest bill due date"
+      },
+      "latest_bill_amount": {
+        "name": "Latest bill amount"
       }
     },
     "binary_sensor": {
       "peak_saver_event_active": {
         "name": "Peak Saver event active"
+      },
+      "latest_bill_paid": {
+        "name": "Latest bill paid"
       }
     }
   },
