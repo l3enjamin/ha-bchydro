@@ -168,13 +168,17 @@ async def test_api_get_billing_summary_success():
     client._authenticated = True
     client._csrf_token = "csrf-123"
 
-    result = await client.get_billing_summary()
+    result = await client.get_billing_summary("000012345678")
     assert result == {"lastBillingAmount": "93.48", "balance": "93.48"}
 
     call_kwargs = session.post.call_args.kwargs
     assert call_kwargs["headers"]["X-CSRF-Token"] == "csrf-123"
     assert call_kwargs["headers"]["bchydroparam"] == "csrf-123"
-    assert call_kwargs["data"] == {"bchydroparam": "csrf-123"}
+    assert call_kwargs["headers"]["Origin"] == "https://app.bchydro.com"
+    assert call_kwargs["data"] == {
+        "accountNumber": "000012345678",
+        "bchydroparam": "csrf-123",
+    }
 
 
 @pytest.mark.asyncio
@@ -195,4 +199,4 @@ async def test_api_get_billing_summary_invalid_json():
     client._authenticated = True
 
     with pytest.raises(BCHydroApiError):
-        await client.get_billing_summary()
+        await client.get_billing_summary("000012345678")

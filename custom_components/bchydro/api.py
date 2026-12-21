@@ -926,19 +926,21 @@ class BCHydroApiClient:
         except ValueError as err:
             raise BCHydroApiError(f"Peak Saver rewards were not JSON: {err}") from err
 
-    async def get_billing_summary(self) -> dict[str, Any]:
+    async def get_billing_summary(self, account_number: str) -> dict[str, Any]:
         """Fetch latest billing summary JSON from ajaxBillingSummary.html."""
         if not self._authenticated:
             await self.authenticate()
 
         try:
-            return await self._post_billing_summary(allow_retry=True)
+            return await self._post_billing_summary(account_number, allow_retry=True)
         except (aiohttp.ClientError, TimeoutError, OSError) as err:
             raise BCHydroConnectionError(
                 f"Network error fetching billing summary: {err}"
             ) from err
 
-    async def _post_billing_summary(self, allow_retry: bool = True) -> dict[str, Any]:
+    async def _post_billing_summary(
+        self, account_number: str, allow_retry: bool = True
+    ) -> dict[str, Any]:
         """POST to ajaxBillingSummary.html, re-authenticating once on expired session."""
         session = self._provided_session if self._provided_session else self._session
         if not session:
@@ -948,8 +950,10 @@ class BCHydroApiClient:
             "X-Requested-With": "XMLHttpRequest",
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
             "Accept": "application/json, text/javascript, */*; q=0.01",
+            "Origin": "https://app.bchydro.com",
+            "Referer": ACCOUNT_SELECT_URL,
         }
-        post_data: dict[str, str] = {}
+        post_data: dict[str, str] = {"accountNumber": account_number}
         if self._csrf_token:
             headers["X-CSRF-Token"] = self._csrf_token
             headers["bchydroparam"] = self._csrf_token
@@ -964,7 +968,9 @@ class BCHydroApiClient:
                 if allow_retry:
                     await self.close()
                     await self.authenticate()
-                    return await self._post_billing_summary(allow_retry=False)
+                    return await self._post_billing_summary(
+                        account_number, allow_retry=False
+                    )
                 raise BCHydroApiError(
                     f"Failed to get billing summary: {response.status}"
                 )
@@ -984,7 +990,9 @@ class BCHydroApiClient:
                 )
                 await self.close()
                 await self.authenticate()
-                return await self._post_billing_summary(allow_retry=False)
+                return await self._post_billing_summary(
+                    account_number, allow_retry=False
+                )
             raise BCHydroApiError(
                 "Failed to parse billing summary: got HTML response after re-authentication"
             )

@@ -318,10 +318,13 @@ class BCHydroDataUpdateCoordinator(TimestampDataUpdateCoordinator):
         }
         return self._last_peak_saver
 
-    async def _fetch_billing_summary(self) -> dict[str, Any]:
+    async def _fetch_billing_summary(self, account_number: str | None) -> dict[str, Any]:
         """Fetch latest billing summary, keeping the last result on failure."""
+        if not account_number:
+            _LOGGER.debug("Skipping billing summary: no account number in profile")
+            return self._last_billing
         try:
-            billing = await self.client.get_billing_summary()
+            billing = await self.client.get_billing_summary(account_number)
             if not isinstance(billing, dict):
                 raise BCHydroApiError(
                     f"unexpected billing summary answer {type(billing).__name__}"
@@ -630,7 +633,7 @@ class BCHydroDataUpdateCoordinator(TimestampDataUpdateCoordinator):
             self.consecutive_auth_failures = 0
 
             peak_saver = await self._fetch_peak_saver()
-            billing = await self._fetch_billing_summary()
+            billing = await self._fetch_billing_summary(profile_data.get("evpAccount"))
 
             # Combine the data
             return {
